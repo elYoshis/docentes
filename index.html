@@ -30,8 +30,7 @@
                 </select>
             </div>
             <!-- Nuevo Botón de Tema -->
-            <button id="btn-theme-toggle" onclick="toggleTheme()"
-                style="background: transparent; border: none; font-size: 1.3rem; cursor: pointer; padding: 5px; color: white;">🌙</button>
+            <button id="btn-theme-toggle" onclick="toggleTheme()">🌙</button>
         </div>
     </nav>
 
@@ -55,6 +54,7 @@
                     <div class="button-row">
                         <button class="btn-success" onclick="abrirModalSeleccionMasiva()">👥 Cargar Docentes
                             (Selección)</button>
+                        <button class="btn-primary" onclick="copiarDocentesPeriodoAnterior()">📋 Copiar periodo anterior</button>
                         <button class="btn-primary" onclick="abrirModalCobro()">+ Registrar Pago Manual</button>
                     </div>
                 </div>
@@ -75,6 +75,11 @@
                             <div id="bar-actividad" class="progress-activity"></div>
                         </div>
                     </div>
+                    <div class="dash-card caja">
+                        <h4>Control de caja</h4>
+                        <p id="dash-caja-txt">Bs. 0.00 pagados / Bs. 0.00 pendientes</p>
+                        <small id="dash-caja-conteo">0 / 0 docentes pagados</small>
+                    </div>
                 </div>
 
                 <div id="alerta-sin-periodo" class="alerta">
@@ -82,16 +87,20 @@
                 </div>
 
                 <div id="tabla-container">
-                    <div class="general-notes-container">
-                        <div class="notes-toolbar">
-                            <h4>📝 Notas Generales del Periodo</h4>
-                            <button onclick="guardarNotaGeneral()" class="btn-success btn-small">💾 Guardar
-                                Nota</button>
+                    <details id="panel-notas-generales" class="general-notes-container">
+                        <summary class="notes-summary">
+                            <span>📝 Notas Generales del Periodo</span>
+                            <span id="indicador-notas" class="notes-indicator" aria-label="El periodo tiene notas"></span>
+                        </summary>
+                        <div class="notes-content">
+                            <div class="notes-toolbar">
+                                <span id="estado-nota" class="notes-status">Sin cambios pendientes</span>
+                                <button id="btn-guardar-nota" onclick="guardarNotaGeneral()"
+                                    class="btn-success btn-small">💾 Guardar nota</button>
+                            </div>
+                            <div id="editor-nota-general" class="editor-nota-general"></div>
                         </div>
-
-                        <!-- Quill necesita que sea un DIV y no un TEXTAREA -->
-                        <div id="editor-nota-general" class="editor-nota-general"></div>
-                    </div>
+                    </details>
 
                     <div class="filter-group">
                         <input type="text" id="search-cobro" class="search-input search-cobro"
@@ -110,33 +119,53 @@
                             <option value="entregada">✅ Entregada</option>
                             <option value="falta">❌ Falta</option>
                         </select>
+
+                        <select id="filtro-pago" class="search-input filter-inline" onchange="filtrarCobrosAvanzado()">
+                            <option value="">Pago (Todos)</option>
+                            <option value="pagado">✅ Pagado</option>
+                            <option value="pendiente">⏳ Pendiente de pago</option>
+                        </select>
+                        <button type="button" class="btn-modal-cancel btn-clear-filters"
+                            onclick="limpiarFiltrosCobros()">Limpiar filtros</button>
                     </div>
 
-                    <table id="table-cobro" class="table table-striped">
+                    <p id="contador-cobros" class="table-result-count" aria-live="polite"></p>
+                    <table id="table-cobro">
                         <thead>
                             <tr class="header-sortable">
-                                <th onclick="ordenarTabla(this, 0)">N°</th>
-                                <th onclick="ordenarTabla(this, 1)">Paterno ↕</th>
-                                <th onclick="ordenarTabla(this, 2)">Materno ↕</th>
-                                <th onclick="ordenarTabla(this, 3)">Nombre(s) ↕</th>
-                                <th onclick="ordenarTabla(this, 4)" style="text-align: center">H. Ruta ↕</th>
-                                <th onclick="ordenarTabla(this, 5)">Atraso ↕</th>
-                                <th id="th-actividad" onclick="ordenarTabla(this, 6)">Actividad ↕</th>
-                                <th onclick="ordenarTabla(this, 7)">Total ↕</th>
+                                <th>N°</th>
+                                <th onclick="ordenarTabla(this, 1)">Paterno <span class="sort-icon">↕</span></th>
+                                <th onclick="ordenarTabla(this, 2)">Materno <span class="sort-icon">↕</span></th>
+                                <th onclick="ordenarTabla(this, 3)">Nombre(s) <span class="sort-icon">↕</span></th>
+                                <th onclick="ordenarTabla(this, 4)" style="text-align: center">H. Ruta <span class="sort-icon">↕</span></th>
+                                <th onclick="ordenarTabla(this, 5)">Atraso <span class="sort-icon">↕</span></th>
+                                <th id="th-actividad" onclick="ordenarTabla(this, 6)">Actividad <span class="sort-icon">↕</span></th>
+                                <th onclick="ordenarTabla(this, 7)">Total <span class="sort-icon">↕</span></th>
                                 <th>
                                     <div class="th-checkbox-wrap">
                                         <input type="checkbox" id="check-all-aprobado"
                                             onclick="toggleAllAprobado(event)" class="check-all-aprobado">
-                                        <span onclick="ordenarTabla(this, 8)" class="sort-label">Aprobación ↕</span>
+                                        <span onclick="ordenarTabla(this, 8)" class="sort-label">Aprobación <span class="sort-icon">↕</span></span>
                                     </div>
                                 </th>
-                                <th onclick="ordenarTabla(this, 9)">Pago ↕</th>
-                                <th onclick="ordenarTabla(this, 10)">Observación ↕</th>
+                                <th onclick="ordenarTabla(this, 9)">Pago <span class="sort-icon">↕</span></th>
+                                <th onclick="ordenarTabla(this, 10)">Observación <span class="sort-icon">↕</span></th>
 
                             </tr>
                         </thead>
                         <tbody id="tabla-cobros-body"></tbody>
+                        <tfoot>
+                            <tr>
+                                <th colspan="5">Totales visibles</th>
+                                <th id="total-visible-atraso">Bs. 0.00</th>
+                                <th id="total-visible-actividad">Bs. 0.00</th>
+                                <th id="total-visible-general">Bs. 0.00</th>
+                                <th colspan="3"></th>
+                            </tr>
+                        </tfoot>
                     </table>
+                    <input type="file" id="input-archivo-ruta-directa" class="input-file-hidden"
+                        accept="image/*,application/pdf" capture="environment">
                 </div>
             </div>
         </section>
@@ -145,7 +174,7 @@
         <section id="tab-docentes" class="tab-content">
             <div class="header-section header-vertical">
                 <h2>Directorio de Docentes</h2>
-                <form action="" style="width: 100%;" onsubmit="agregarDocente(event)">
+                <form style="width: 100%;" onsubmit="agregarDocente(event)">
                     <div class="input-group grid-4-cols">
                         <input type="text" id="docNombre" placeholder="Nombre(s)" />
                         <input type="text" id="docPaterno" placeholder="Apellido Paterno" />
@@ -165,9 +194,9 @@
                 <thead class="header-sortable">
                     <tr>
                         <th>N°</th>
-                        <th onclick="ordenarDocentes('paterno')">Apellido Paterno <span id="sort-paterno">↕</span></th>
-                        <th onclick="ordenarDocentes('materno')">Apellido Materno <span id="sort-materno">↕</span></th>
-                        <th onclick="ordenarDocentes('nombre')">Nombre(s) <span id="sort-nombre">↕</span></th>
+                        <th onclick="ordenarDocentes('paterno')">Apellido Paterno <span id="sort-paterno" class="sort-icon">↕</span></th>
+                        <th onclick="ordenarDocentes('materno')">Apellido Materno <span id="sort-materno" class="sort-icon">↕</span></th>
+                        <th onclick="ordenarDocentes('nombre')">Nombre(s) <span id="sort-nombre" class="sort-icon">↕</span></th>
                         <th>Acciones</th>
                     </tr>
                 </thead>
@@ -251,9 +280,9 @@
                 <h3>💾 Gestión de Base de Datos</h3>
                 <p class="backup-subtitle">Descarga una copia de seguridad o restaura una anterior.</p>
                 <div class="backup-buttons">
-                    <button class="btn-primary btn-dark" onclick="exportarBaseDeDatos()">📤 Exportar Respaldo
+                    <button class="btn-primary" onclick="exportarBaseDeDatos()">📤 Exportar Respaldo
                         (.json)</button>
-                    <label class="btn-primary btn-grey">
+                    <label class="btn-primary">
                         📥 Importar Respaldo
                         <input type="file" id="importarFile" accept=".json" style="display: none"
                             onchange="importarBaseDeDatos(this)" />
@@ -352,6 +381,12 @@
             <input type="text" id="buscar-docente-modal" class="search-input" placeholder="🔍 Buscar por nombre..."
                 onkeyup="filtrarListaDocentesModal()">
 
+            <label class="mass-select-all">
+                <input type="checkbox" id="check-all-docentes-visible"
+                    onchange="toggleSeleccionDocentesVisibles(this)">
+                <span>Seleccionar todos los visibles</span>
+            </label>
+
             <div id="lista-checkbox-docentes" class="docentes-list-checkboxes">
                 <!-- JS inyectará los checkboxes aquí -->
             </div>
@@ -366,7 +401,7 @@
 
     <!-- Modal: Editar Docente -->
     <div id="modal-editar" class="modal-overlay">
-        <div class="modal-card">
+        <form class="modal-card" onsubmit="guardarEdicion(event)">
             <div class="modal-header">
                 <h3>✏️ Editar Docente</h3>
             </div>
@@ -392,10 +427,10 @@
             </div>
 
             <div class="modal-footer">
-                <button onclick="cerrarModalEditar()" class="btn-modal-cancel">Cancelar</button>
-                <button onclick="guardarEdicion()" class="btn-modal-save">Guardar Cambios</button>
+                <button type="button" onclick="cerrarModalEditar()" class="btn-modal-cancel">Cancelar</button>
+                <button type="submit" class="btn-modal-save">Guardar Cambios</button>
             </div>
-        </div>
+        </form>
     </div>
 
     <!-- Modal: Ficha Histórica del Docente -->
@@ -463,6 +498,7 @@
     <script src="js/periodos.js"></script>
     <script src="js/cobros.js"></script>
     <script src="js/reportes.js"></script>
+    <script src="js/drive.js"></script>
     <script src="js/app.js"></script>
     <script src="js/easter-egg.js"></script>
 

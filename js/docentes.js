@@ -1,15 +1,44 @@
-let docenteEnEdicion = null;
+// Variables para controlar el estado del orden
+let sortDocentesConfig = { columna: 'paterno', asc: true };
 
+function filtrarTabla(inputId, tableBodyId) {
+    const input = document.getElementById(inputId);
+    const filter = normalizarBusqueda(input.value);
+    const tbody = document.getElementById(tableBodyId);
+    const rows = tbody.getElementsByTagName("tr");
+
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        // Si la fila es la de "No hay registros", la saltamos
+        if (row.cells.length === 1) continue;
+
+        const textoFila = normalizarBusqueda(row.textContent);
+
+        // Si el texto buscado está en cualquier parte de la fila, se muestra
+        if (textoFila.indexOf(filter) > -1) {
+            row.style.display = "";
+        } else {
+            row.style.display = "none";
+        }
+    }
+}
 function renderDocentes() {
     const tbody = document.getElementById('tabla-docentes-body');
     if (!tbody) return;
 
     const docentesOrdenados = [...datos.docentes].sort((a, b) => {
-        const diferenciaPaterno = normalizarTexto(a.paterno).localeCompare(normalizarTexto(b.paterno));
-        if (diferenciaPaterno !== 0) return diferenciaPaterno;
-        const diferenciaMaterno = normalizarTexto(a.materno).localeCompare(normalizarTexto(b.materno));
-        if (diferenciaMaterno !== 0) return diferenciaMaterno;
-        return normalizarTexto(a.nombre).localeCompare(normalizarTexto(b.nombre));
+        const valorA = normalizarTexto(a[sortDocentesConfig.columna] || '');
+        const valorB = normalizarTexto(b[sortDocentesConfig.columna] || '');
+        const diferencia = valorA.localeCompare(valorB);
+        if (diferencia !== 0) return sortDocentesConfig.asc ? diferencia : -diferencia;
+
+        for (const columna of ['paterno', 'materno', 'nombre']) {
+            if (columna === sortDocentesConfig.columna) continue;
+            const desempate = normalizarTexto(a[columna] || '')
+                .localeCompare(normalizarTexto(b[columna] || ''));
+            if (desempate !== 0) return desempate;
+        }
+        return 0;
     });
 
     tbody.innerHTML = docentesOrdenados.map((doc, index) => `
@@ -19,12 +48,13 @@ function renderDocentes() {
             <td>${escaparHTML(normalizarTexto(doc.materno || ''))}</td>
             <td>${escaparHTML(normalizarTexto(doc.nombre))}</td>
             <td>
-                <button class="btn-primary" style="background-color: #3b82f6; padding: 5px 10px; margin-right: 5px;" onclick="abrirModalHistorial(${Number(doc.id)})">👁️ Historial</button>
-                <button onclick="abrirModalEditar(${Number(doc.id)})" class="btn-edit">✏️ Editar</button>
-                <button class="btn-delete" onclick="borrarDocente(${Number(doc.id)})">🗑️</button>
+                <button class="btn-primary" style="background-color: #3b82f6; padding: 5px 10px; margin-right: 5px;" data-action="historial" data-docente-id="${Number(doc.id)}">👁️ Historial</button>
+                <button class="btn-edit" data-action="editar" data-docente-id="${Number(doc.id)}">✏️ Editar</button>
+                <button class="btn-delete" data-action="borrar" data-docente-id="${Number(doc.id)}">🗑️</button>
             </td>
         </tr>
     `).join('');
+    filtrarTabla('searchDocente', 'tabla-docentes-body');
 }
 
 function agregarDocente(event) {
@@ -39,8 +69,12 @@ function agregarDocente(event) {
         return;
     }
 
-    const nuevoNombreCompleto = normalizarTexto(`${nom} ${pat} ${mat}`);
-    const existe = datos.docentes.some((d) => normalizarTexto(`${d.nombre} ${d.paterno} ${d.materno}`) === nuevoNombreCompleto);
+    const nuevoNombreCompleto = normalizarTexto(obtenerNombreCompleto({
+        paterno: pat,
+        materno: mat,
+        nombre: nom
+    }));
+    const existe = datos.docentes.some((d) => normalizarTexto(obtenerNombreCompleto(d)) === nuevoNombreCompleto);
 
     if (existe) {
         showToast(`El docente "${nom} ${pat}" ya está registrado`, 'error');
@@ -55,8 +89,6 @@ function agregarDocente(event) {
         materno: mat
     });
 
-    datos.docentes.sort((a, b) => normalizarTexto(a.paterno).localeCompare(normalizarTexto(b.paterno)) || normalizarTexto(a.nombre).localeCompare(normalizarTexto(b.nombre)));
-
     guardarYRefrescar();
     showToast('Docente registrado con éxito', 'success');
 
@@ -68,12 +100,16 @@ function agregarDocente(event) {
 
 function obtenerNombreCompleto(doc) {
     if (!doc) return "Docente no encontrado";
-    return `${doc.paterno} ${doc.materno} ${doc.nombre}`.toUpperCase();
+    return [doc.paterno, doc.materno, doc.nombre]
+        .filter((parte) => parte != null && String(parte).trim())
+        .map((parte) => String(parte).trim())
+        .join(' ')
+        .toUpperCase();
 }
 
 // 1. ABRIR: Carga los datos del docente en los inputs
 function abrirModalEditar(id) {
-    const docente = datos.docentes.find((d) => d.id === Number(id));
+    const docente = datos.docentes.find((d) => Number(d.id) === Number(id));
     if (!docente) return;
 
     document.getElementById('edit-index').value = docente.id;
@@ -89,49 +125,42 @@ function cerrarModalEditar() {
 }
 
 // 3. GUARDAR: Toma los nuevos datos y actualiza
-function guardarEdicion() {
+function guardarEdicion(event) {
+    if (event) event.preventDefault();
     const docenteId = Number(document.getElementById('edit-index').value);
     const nNom = document.getElementById('input-nombre').value.trim();
     const nPat = document.getElementById('input-paterno').value.trim();
     const nMat = document.getElementById('input-materno').value.trim();
 
     if (!nNom || !nPat) {
-        alert('⚠️ El nombre y el apellido paterno son obligatorios.');
+        showToast('El nombre y el apellido paterno son obligatorios.', 'error');
         return;
     }
 
-    const docente = datos.docentes.find((d) => d.id === docenteId);
+    const docente = datos.docentes.find((d) => Number(d.id) === Number(docenteId));
     if (!docente) return;
+
+    const nombreCompleto = normalizarTexto(obtenerNombreCompleto({
+        paterno: nPat,
+        materno: nMat,
+        nombre: nNom
+    }));
+    const duplicado = datos.docentes.some((d) =>
+        Number(d.id) !== docenteId &&
+        normalizarTexto(obtenerNombreCompleto(d)) === nombreCompleto
+    );
+    if (duplicado) {
+        showToast(`El docente "${nNom} ${nPat}" ya está registrado`, 'error');
+        return;
+    }
 
     docente.nombre = nNom;
     docente.paterno = nPat;
     docente.materno = nMat;
 
     guardarYRefrescar();
-    if (typeof renderUnified === 'function') renderUnified();
+    showToast('Docente actualizado con éxito', 'success');
     cerrarModalEditar();
-}
-
-
-function editarDocente(id) {
-    const doc = datos.docentes.find(d => Number(d.id) === Number(id));
-    if (!doc) return;
-    const nPat = prompt("Apellido Paterno:", doc.paterno);
-    if (nPat === null) return;
-    const nMat = prompt("Apellido Materno:", doc.materno);
-    if (nMat === null) return;
-    const nNom = prompt("Nombre(s):", doc.nombre);
-    if (nNom === null) return;
-
-    if (!nPat.trim() || !nNom.trim()) {
-        showToast("Nombre y Apellido Paterno son obligatorios", "error");
-        return;
-    }
-
-    doc.paterno = nPat.trim();
-    doc.materno = nMat.trim();
-    doc.nombre = nNom.trim();
-    guardarYRefrescar();
 }
 
 function borrarDocente(id) {
@@ -151,20 +180,6 @@ function ordenarDocentes(columna) {
         sortDocentesConfig.asc = true;
     }
 
-    // Ordenar el array principal
-    datos.docentes.sort((a, b) => {
-        let valA = (a[columna] || "").toLowerCase();
-        let valB = (b[columna] || "").toLowerCase();
-
-        // Quitar tildes para un orden correcto
-        valA = valA.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-        valB = valB.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-
-        if (valA < valB) return sortDocentesConfig.asc ? -1 : 1;
-        if (valA > valB) return sortDocentesConfig.asc ? 1 : -1;
-        return 0;
-    });
-
     // Actualizar iconos visuales
     actualizarIconosSort();
     
@@ -176,7 +191,10 @@ function actualizarIconosSort() {
     // Resetear todos los iconos a la flecha doble
     ['paterno', 'materno', 'nombre'].forEach(col => {
         const span = document.getElementById(`sort-${col}`);
-        if (span) span.innerText = "↕";
+        if (span) {
+            span.innerText = "↕";
+            span.style.color = "";
+        }
     });
 
     // Poner la flecha correcta en la columna activa
@@ -197,36 +215,30 @@ function abrirModalHistorial(docenteId) {
     // 2. Filtrar todos los cobros donde aparezca este docente
     const cobrosDocente = datos.cobros.filter(c => Number(c.docenteId) === Number(docenteId));
     
-    let totalPagado = 0;
-    let totalDeuda = 0;
-    const tbody = document.getElementById('historial-tabla-body');
-    tbody.innerHTML = "";
+    const historial = cobrosDocente.map((c) => {
+        const periodo = datos.periodos.find((p) => Number(p.id) === Number(c.periodoId));
+        const categoriaPeriodo = periodo && periodo.categoria === 'medicina' ? 'Medicina' : 'General';
+        const nombrePeriodo = periodo
+            ? `${formatearFecha(periodo.fecha)} (${categoriaPeriodo})`
+            : "Periodo Desconocido";
+        const atraso = numeroSeguro(c.atraso);
+        const actividad = periodo && periodo.categoria === 'medicina'
+            ? 0
+            : numeroSeguro(c.actividad);
 
-    if (cobrosDocente.length === 0) {
+        return { c, nombrePeriodo, atraso, actividad, totalMes: atraso + actividad };
+    });
+    const totales = historial.reduce((acumulado, { c, totalMes }) => {
+        acumulado[c.cancelado ? 'pagado' : 'deuda'] += totalMes;
+        return acumulado;
+    }, { pagado: 0, deuda: 0 });
+
+    const tbody = document.getElementById('historial-tabla-body');
+
+    if (historial.length === 0) {
         tbody.innerHTML = "<tr><td colspan='4' style='text-align: center; padding: 15px; color: #666;'>Este docente no tiene registros en ningún periodo.</td></tr>";
     } else {
-        // 3. Recorrer sus registros y sumar los montos
-        cobrosDocente.forEach(c => {
-            const periodo = datos.periodos.find(p => Number(p.id) === Number(c.periodoId));
-            const categoriaPeriodo = periodo && periodo.categoria === 'medicina' ? 'Medicina' : 'General';
-            const nombrePeriodo = periodo
-                ? `${formatearFecha(periodo.fecha)} (${categoriaPeriodo})`
-                : "Periodo Desconocido";
-            
-            const atraso = numeroSeguro(c.atraso);
-            const actividad = periodo && periodo.categoria === 'medicina'
-                ? 0
-                : numeroSeguro(c.actividad);
-            const totalMes = atraso + actividad;
-
-            if (c.cancelado) {
-                totalPagado += totalMes;
-            } else {
-                totalDeuda += totalMes;
-            }
-
-            // 4. Dibujar la fila del historial
-            tbody.innerHTML += `
+        tbody.innerHTML = historial.map(({ c, nombrePeriodo, atraso, actividad }) => `
                 <tr>
                     <td><b>${escaparHTML(nombrePeriodo)}</b></td>
                     <td style="text-align: right;">Bs. ${atraso.toFixed(2)}</td>
@@ -236,14 +248,13 @@ function abrirModalHistorial(docenteId) {
         ? '<span class="badge badge-success">✅ Pagado</span>'
         : '<span class="badge badge-warning">⚠️ No pagado</span>'}
 </td>
-                </tr>`;
-        });
+                </tr>`).join('');
     }
 
     // 5. Actualizar los cuadros de resumen financiero
-    document.getElementById('hist-total-multas').textContent = `Bs. ${(totalPagado + totalDeuda).toFixed(2)}`;
-    document.getElementById('hist-total-pagado').textContent = `Bs. ${totalPagado.toFixed(2)}`;
-    document.getElementById('hist-total-deuda').textContent = `Bs. ${totalDeuda.toFixed(2)}`;
+    document.getElementById('hist-total-multas').textContent = `Bs. ${(totales.pagado + totales.deuda).toFixed(2)}`;
+    document.getElementById('hist-total-pagado').textContent = `Bs. ${totales.pagado.toFixed(2)}`;
+    document.getElementById('hist-total-deuda').textContent = `Bs. ${totales.deuda.toFixed(2)}`;
 
     // 6. Abrir el modal
     document.getElementById('modal-historial').style.display = 'flex';
@@ -252,3 +263,13 @@ function abrirModalHistorial(docenteId) {
 function cerrarModalHistorial() {
     document.getElementById('modal-historial').style.display = 'none';
 }
+
+document.getElementById('tabla-docentes-body').addEventListener('click', (event) => {
+    const boton = event.target.closest('[data-action][data-docente-id]');
+    if (!boton) return;
+
+    const docenteId = Number(boton.dataset.docenteId);
+    if (boton.dataset.action === 'historial') abrirModalHistorial(docenteId);
+    if (boton.dataset.action === 'editar') abrirModalEditar(docenteId);
+    if (boton.dataset.action === 'borrar') borrarDocente(docenteId);
+});

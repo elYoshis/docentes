@@ -1,6 +1,5 @@
 function renderReporteGeneral() {
-    const pId = parseInt(document.getElementById('selectPeriodoNav').value);
-    const periodoAct = datos.periodos.find(p => p.id === pId);
+    const periodoAct = obtenerPeriodoActivo();
     
     if (!periodoAct) {
         document.getElementById('rep-periodo-nombre').textContent = 'Reporte Mensual (sin periodo activo)';
@@ -17,11 +16,11 @@ function renderReporteGeneral() {
     document.getElementById('rep-periodo-nombre').textContent = `Corte: ${formatearFecha(periodoAct.fecha)} — ${periodoAct.categoria === 'medicina' ? 'Medicina' : 'General'}`;
 
     // 2. Cálculos de Montos (Solo suma lo aprobado)
-    const cobrosMes = datos.cobros.filter(c => c.periodoId === periodoAct.id);
-    const totalAtrasos = cobrosMes.reduce((acc, c) => c.aprobado ? acc + numeroSeguro(c.atraso) : acc, 0);
-    const totalActividades = periodoAct.categoria === 'medicina'
-        ? 0
-        : cobrosMes.reduce((acc, c) => c.aprobado ? acc + numeroSeguro(c.actividad) : acc, 0);
+    const cobrosMes = obtenerCobrosActivos();
+    const resumen = calcularResumenPeriodo(periodoAct, cobrosMes);
+    const docentesPorId = crearMapaDocentes();
+    const totalAtrasos = resumen.totalAtrasos;
+    const totalActividades = resumen.totalActividades;
 
     document.getElementById('rep-txt-atrasos').textContent = `Bs. ${totalAtrasos.toFixed(2)}`;
     document.getElementById('rep-txt-actividades').textContent = periodoAct.categoria === 'medicina'
@@ -32,14 +31,13 @@ function renderReporteGeneral() {
     const deudoresDelMes = cobrosMes.filter(c => !c.aprobado);
 
     const tbody = document.getElementById('lista-pendientes-body');
-    tbody.innerHTML = "";
 
     if (deudoresDelMes.length === 0) {
         // Ajustamos el colspan a 5 porque ahora tenemos 5 columnas
         tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:15px; color:green;">✅ Todos los movimientos están aprobados</td></tr>';
     } else {
-        deudoresDelMes.forEach(c => {
-            const d = datos.docentes.find(doc => doc.id === c.docenteId);
+        tbody.innerHTML = deudoresDelMes.map(c => {
+            const d = docentesPorId.get(Number(c.docenteId));
             const nombreDisplay = escaparHTML(d ? obtenerNombreCompleto(d) : "Docente no encontrado");
 
             // Cálculos individuales para la fila
@@ -52,7 +50,7 @@ function renderReporteGeneral() {
             const txtActividad = montoActividad > 0 ? `Bs. ${montoActividad.toFixed(2)}` : "-";
 
             // Dibujamos la fila con las nuevas columnas
-            tbody.innerHTML += `
+            return `
                 <tr>
                     <td>${nombreDisplay}</td>
                     <td style="text-align: right; color: #555;">${txtAtraso}</td>
@@ -60,7 +58,7 @@ function renderReporteGeneral() {
                     <td style="text-align: right; font-weight: bold;">Bs. ${totalDeuda.toFixed(2)}</td>
                     <td style="text-align: center;"><span class="badge badge-danger">⚠️ Pendiente de aprobación</span></td>
                 </tr>`;
-        });
+        }).join('');
     }
 }
 function exportarExcel() {
@@ -68,19 +66,19 @@ function exportarExcel() {
         return showToast("No se pudo cargar la librería para exportar a Excel", "error");
     }
 
-    const pId = parseInt(document.getElementById('selectPeriodoNav').value);
-    const periodoAct = datos.periodos.find(p => p.id === pId);
+    const periodoAct = obtenerPeriodoActivo();
     
     if (!periodoAct) return showToast("Selecciona un periodo válido para exportar", "error");
 
-    const cobrosMes = datos.cobros.filter(c => c.periodoId === periodoAct.id);
+    const cobrosMes = obtenerCobrosActivos();
     if (cobrosMes.length === 0) return showToast("No hay datos para exportar en este mes", "error");
+    const docentesPorId = crearMapaDocentes();
 
     // ==========================================
     // HOJA 1: DETALLE INDIVIDUAL DE DOCENTES
     // ==========================================
     const dataExcel = cobrosMes.map((c, index) => {
-        const doc = datos.docentes.find(d => d.id === c.docenteId);
+        const doc = docentesPorId.get(Number(c.docenteId));
         const nombre = doc ? obtenerNombreCompleto(doc) : "DOCENTE ELIMINADO";
         
         const montoAtraso = numeroSeguro(c.atraso);
@@ -90,7 +88,7 @@ function exportarExcel() {
         return {
             "N°": index + 1,
             "Docente": nombre,
-            "Hoja de Ruta": c.hojaRuta ? "ENTREGADA" : "NO ENTREGADA",
+            "Hoja de Ruta": tieneHojaRuta(c) ? "ENTREGADA" : "NO ENTREGADA",
             "Atraso (Bs)": montoAtraso,
             "Actividad (Bs)": montoActividad,
             "Total (Bs)": total,
@@ -111,15 +109,11 @@ function exportarExcel() {
     // HOJA 2: RESUMEN FINANCIERO Y METAS
     // ==========================================
     // Calculamos los totales solo del dinero aprobado
-    const totalAtrasos = cobrosMes.reduce((acc, c) => c.aprobado ? acc + numeroSeguro(c.atraso) : acc, 0);
-    const totalActividades = periodoAct.categoria === 'medicina'
-        ? 0
-        : cobrosMes.reduce((acc, c) => c.aprobado ? acc + numeroSeguro(c.actividad) : acc, 0);
-    
-    const metaAtraso = numeroSeguro(periodoAct.metaAtraso);
-    const metaActividad = periodoAct.categoria === 'medicina'
-        ? 0
-        : numeroSeguro(periodoAct.metaActividad);
+    const resumen = calcularResumenPeriodo(periodoAct, cobrosMes);
+    const totalAtrasos = resumen.totalAtrasos;
+    const totalActividades = resumen.totalActividades;
+    const metaAtraso = resumen.metaAtraso;
+    const metaActividad = resumen.metaActividad;
 
     // Estructuramos el cuadro de resumen
     const dataResumen = [
@@ -128,13 +122,13 @@ function exportarExcel() {
             "Meta Establecida (Bs)": metaAtraso, 
             "Total Recaudado (Bs)": totalAtrasos, 
             "Diferencia (Bs)": totalAtrasos - metaAtraso,
-            "Estado de la Meta": totalAtrasos >= metaAtraso && metaAtraso > 0 ? "✅ ALCANZADA" : "⚠️ DÉFICIT"
+            "Estado de la Meta": resumen.estadoMetaAtraso
         },
         { 
             "Concepto": "TOTAL GLOBAL DEL MES", 
-            "Meta Establecida (Bs)": metaAtraso + metaActividad, 
-            "Total Recaudado (Bs)": totalAtrasos + totalActividades, 
-            "Diferencia (Bs)": (totalAtrasos + totalActividades) - (metaAtraso + metaActividad),
+            "Meta Establecida (Bs)": resumen.metaTotal,
+            "Total Recaudado (Bs)": resumen.totalRecaudado,
+            "Diferencia (Bs)": resumen.totalRecaudado - resumen.metaTotal,
             "Estado de la Meta": "-"
         }
     ];
@@ -144,7 +138,7 @@ function exportarExcel() {
             "Meta Establecida (Bs)": metaActividad,
             "Total Recaudado (Bs)": totalActividades,
             "Diferencia (Bs)": totalActividades - metaActividad,
-            "Estado de la Meta": totalActividades >= metaActividad && metaActividad > 0 ? "✅ ALCANZADA" : "⚠️ DÉFICIT"
+            "Estado de la Meta": resumen.estadoMetaActividad
         });
     }
 
@@ -178,18 +172,17 @@ function exportarPDF() {
     if (typeof doc.autoTable !== 'function') {
         return showToast("No se pudo cargar el complemento para generar tablas PDF", "error");
     }
-    const pId = parseInt(document.getElementById('selectPeriodoNav').value);
-    const periodoAct = datos.periodos.find(p => p.id === pId);
+    const periodoAct = obtenerPeriodoActivo();
     
     if (!periodoAct) return showToast("Selecciona un periodo válido", "error");
 
-    const cobrosMes = datos.cobros.filter(c => c.periodoId === periodoAct.id);
+    const cobrosMes = obtenerCobrosActivos();
     
     // Cálculos económicos solo para aprobados (lo que ya está en caja)
-    const totalAtrasos = cobrosMes.reduce((acc, c) => c.aprobado ? acc + numeroSeguro(c.atraso) : acc, 0);
-    const totalActividades = periodoAct.categoria === 'medicina'
-        ? 0
-        : cobrosMes.reduce((acc, c) => c.aprobado ? acc + numeroSeguro(c.actividad) : acc, 0);
+    const resumen = calcularResumenPeriodo(periodoAct, cobrosMes);
+    const totalAtrasos = resumen.totalAtrasos;
+    const totalActividades = resumen.totalActividades;
+    const docentesPorId = crearMapaDocentes();
     const hoy = new Date().toLocaleDateString('es-ES', { day: '2-digit', month: 'long', year: 'numeric' });
 
     doc.setFont("helvetica", "bold");
@@ -223,7 +216,7 @@ function exportarPDF() {
     doc.line(14, 75, 196, 75);
     doc.setFont("helvetica", "bold");
     doc.text(`TOTAL RECAUDADO A ENTREGAR:`, 20, 82);
-    doc.text(`Bs. ${(totalAtrasos + totalActividades).toFixed(2)}`, 150, 82, { align: "right" });
+    doc.text(`Bs. ${resumen.totalRecaudado.toFixed(2)}`, 150, 82, { align: "right" });
 
     // --- SECCIÓN DE PENDIENTES MEJORADA ---
     const deudoresDelMes = cobrosMes.filter(c => !c.aprobado);
@@ -232,8 +225,8 @@ function exportarPDF() {
     
     // Mapeamos los datos extrayendo las multas individuales
     const tablaData = deudoresDelMes.map((c, i) => {
-        const d = datos.docentes.find(doc => doc.id === c.docenteId);
-        const nombre = d ? `${d.nombre} ${d.paterno} ${d.materno}`.toUpperCase() : "DOCENTE ELIMINADO";
+        const d = docentesPorId.get(Number(c.docenteId));
+        const nombre = d ? obtenerNombreCompleto(d) : "DOCENTE ELIMINADO";
         
         const montoAtraso = numeroSeguro(c.atraso);
         const montoActividad = periodoAct.categoria === 'medicina' ? 0 : numeroSeguro(c.actividad);
@@ -269,7 +262,11 @@ function exportarPDF() {
     });
 
     // Firmas calculadas dinámicamente al final de la tabla
-    const finalY = doc.lastAutoTable.finalY + 35;
+    let finalY = doc.lastAutoTable.finalY + 35;
+    if (finalY + 10 > doc.internal.pageSize.getHeight()) {
+        doc.addPage();
+        finalY = 35;
+    }
     doc.line(40, finalY, 90, finalY);
     doc.line(120, finalY, 170, finalY);
     doc.setFontSize(9);

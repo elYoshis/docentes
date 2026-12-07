@@ -1,16 +1,41 @@
-let datos = JSON.parse(localStorage.getItem('sisCobroDB')) || {
+const datosIniciales = {
     docentes: [],
     periodos: [],
     cobros: [],
     periodoActivoId: null
 };
 
-function normalizarTexto(valor = '') {
+let datos = datosIniciales;
+try {
+    const datosGuardados = localStorage.getItem('sisCobroDB');
+    if (datosGuardados) {
+        const datosParseados = JSON.parse(datosGuardados);
+        if (datosParseados && typeof datosParseados === 'object' && !Array.isArray(datosParseados)) {
+            datos = {
+                ...datosIniciales,
+                ...datosParseados,
+                docentes: Array.isArray(datosParseados.docentes) ? datosParseados.docentes : [],
+                periodos: Array.isArray(datosParseados.periodos) ? datosParseados.periodos : [],
+                cobros: Array.isArray(datosParseados.cobros) ? datosParseados.cobros : []
+            };
+        }
+    }
+} catch (error) {
+    console.error('No se pudo leer sisCobroDB desde el almacenamiento local; se iniciará una base vacía.', error);
+}
+
+function normalizarBusqueda(valor = '') {
     return String(valor)
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
-        .replace(/,/g, '')
+        .replace(/\s+/g, ' ')
         .trim()
+        .toLowerCase();
+}
+
+function normalizarTexto(valor = '') {
+    return normalizarBusqueda(valor)
+        .replace(/,/g, '')
         .toUpperCase();
 }
 
@@ -45,6 +70,42 @@ function urlSegura(valor) {
     }
 }
 
+function tieneHojaRuta(cobro) {
+    return Boolean(cobro && (cobro.hojaRuta || urlSegura(cobro.linkRespaldo)));
+}
+
+function crearMapaDocentes() {
+    return new Map(datos.docentes.map((docente) => [Number(docente.id), docente]));
+}
+
+function calcularResumenPeriodo(periodo, cobros) {
+    if (!periodo) throw new Error('No se puede calcular el resumen sin un periodo.');
+    if (!Array.isArray(cobros)) throw new TypeError('Los cobros del resumen deben ser una lista.');
+
+    const cobrosAprobados = cobros.filter((cobro) => cobro.aprobado);
+    const esMedicina = periodo.categoria === 'medicina';
+    const totalAtrasos = cobrosAprobados.reduce((total, cobro) => total + numeroSeguro(cobro.atraso), 0);
+    const totalActividades = esMedicina
+        ? 0
+        : cobrosAprobados.reduce((total, cobro) => total + numeroSeguro(cobro.actividad), 0);
+    const metaAtraso = numeroSeguro(periodo.metaAtraso);
+    const metaActividad = esMedicina ? 0 : numeroSeguro(periodo.metaActividad);
+    const estadoMeta = (total, meta) => meta === 0
+        ? 'Sin meta'
+        : total >= meta ? '✅ ALCANZADA' : '⚠️ DÉFICIT';
+
+    return {
+        totalAtrasos,
+        totalActividades,
+        totalRecaudado: totalAtrasos + totalActividades,
+        metaAtraso,
+        metaActividad,
+        metaTotal: metaAtraso + metaActividad,
+        estadoMetaAtraso: estadoMeta(totalAtrasos, metaAtraso),
+        estadoMetaActividad: estadoMeta(totalActividades, metaActividad)
+    };
+}
+
 function obtenerPeriodoActivo() {
     if (datos.periodoActivoId == null) return null;
     return datos.periodos.find((p) => Number(p.id) === Number(datos.periodoActivoId)) || null;
@@ -74,8 +135,9 @@ function periodosDeCategoria(categoria = categoriaCobroActiva) {
 
 // Marca un periodo como activo en SU categoría (y cambia a esa categoría si hace falta)
 function establecerPeriodoActivo(id) {
-    const p = datos.periodos.find((per) => per.id === Number(id));
-    if (!p) return;
+    const p = datos.periodos.find((per) => Number(per.id) === Number(id));
+    if (!p) return false;
+    if (Number(p.id) !== Number(datos.periodoActivoId) && !confirmarCambioNotasPendientes()) return false;
     const cat = p.categoria || 'general';
     if (!datos.periodoActivo) datos.periodoActivo = { general: null, medicina: null };
     datos.periodoActivo[cat] = p.id;
@@ -83,23 +145,38 @@ function establecerPeriodoActivo(id) {
         aplicarCategoriaCobro(cat);
     }
     sincronizarPeriodoActivo();
+    return true;
 }
 
 function obtenerCobrosActivos() {
-    if (!datos.periodoActivoId) return [];
+    if (datos.periodoActivoId == null) return [];
     return datos.cobros.filter(
         (c) => Number(c.periodoId) === Number(datos.periodoActivoId) && (c.categoria || 'general') === categoriaCobroActiva
     );
 }
 
-function guardarYRefrescar() {
+function guardarDatos() {
     localStorage.setItem('sisCobroDB', JSON.stringify(datos));
+}
 
-    if (typeof renderDocentes === 'function') renderDocentes();
-    if (typeof renderPeriodos === 'function') renderPeriodos();
-    if (typeof renderCobros === 'function') renderCobros();
-    if (typeof actualizarSelectorNav === 'function') actualizarSelectorNav();
-    if (typeof renderReporteGeneral === 'function') renderReporteGeneral();
+function guardarYRefrescar(vistas = []) {
+    guardarDatos();
+
+    const vistasSolicitadas = new Set(Array.isArray(vistas) ? vistas : [vistas]);
+    const pestanaActiva = document.querySelector('.tab-content.active-tab');
+    const vistaActiva = pestanaActiva && {
+        'tab-cobros': 'cobros',
+        'tab-docentes': 'docentes',
+        'tab-periodos': 'periodos',
+        'tab-reporte': 'reporte'
+    }[pestanaActiva.id];
+    if (vistaActiva) vistasSolicitadas.add(vistaActiva);
+
+    if (vistasSolicitadas.has('docentes') && typeof renderDocentes === 'function') renderDocentes();
+    if (vistasSolicitadas.has('periodos') && typeof renderPeriodos === 'function') renderPeriodos();
+    if (vistasSolicitadas.has('cobros') && typeof renderCobros === 'function') renderCobros();
+    if (vistasSolicitadas.has('nav') && typeof actualizarSelectorNav === 'function') actualizarSelectorNav();
+    if (vistasSolicitadas.has('reporte') && typeof renderReporteGeneral === 'function') renderReporteGeneral();
 }
 
 function showToast(mensaje, tipo = 'error') {
@@ -116,6 +193,30 @@ function showToast(mensaje, tipo = 'error') {
     toast.append(iconoEl, mensajeEl);
     container.appendChild(toast);
     setTimeout(() => toast.remove(), 3500);
+}
+
+function showUndoToast(mensaje, undo, duracion = 5000) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const toast = document.createElement('div');
+    toast.className = 'toast undo-toast';
+    const mensajeEl = document.createElement('span');
+    mensajeEl.textContent = mensaje;
+    const botonDeshacer = document.createElement('button');
+    botonDeshacer.type = 'button';
+    botonDeshacer.className = 'toast-undo-button';
+    botonDeshacer.textContent = 'Deshacer';
+
+    const timeout = setTimeout(() => toast.remove(), duracion);
+    botonDeshacer.addEventListener('click', () => {
+        clearTimeout(timeout);
+        toast.remove();
+        undo();
+    }, { once: true });
+
+    toast.append(mensajeEl, botonDeshacer);
+    container.appendChild(toast);
 }
 
 function formatearFecha(f) {
@@ -176,7 +277,9 @@ function migrarBaseDeDatos() {
             datos.periodos.push(destino);
             modificado = true;
         }
-        if (datos.periodoActivo.general === origen.id && !datos.periodoActivo.medicina) {
+        if (datos.periodoActivo.general != null &&
+            Number(datos.periodoActivo.general) === Number(origen.id) &&
+            !datos.periodoActivo.medicina) {
             datos.periodoActivo.medicina = destino.id;
             modificado = true;
         }
@@ -191,7 +294,7 @@ function migrarBaseDeDatos() {
             modificado = true;
         }
 
-        const origen = datos.periodos.find((p) => p.id === c.periodoId);
+        const origen = datos.periodos.find((p) => Number(p.id) === Number(c.periodoId));
         if (!origen || origen.categoria === 'medicina') return;
 
         let destino = datos.periodos.find((p) => p.categoria === 'medicina' && p.fecha === origen.fecha);
@@ -205,7 +308,9 @@ function migrarBaseDeDatos() {
             };
             datos.periodos.push(destino);
         }
-        if (datos.periodoActivo.general === origen.id && !datos.periodoActivo.medicina) {
+        if (datos.periodoActivo.general != null &&
+            Number(datos.periodoActivo.general) === Number(origen.id) &&
+            !datos.periodoActivo.medicina) {
             datos.periodoActivo.medicina = destino.id;
         }
         c.periodoId = destino.id;
@@ -215,20 +320,26 @@ function migrarBaseDeDatos() {
     sincronizarPeriodoActivo();
 
     if (modificado) {
-        localStorage.setItem('sisCobroDB', JSON.stringify(datos));
+        guardarDatos();
     }
 }
 
 function exportarBaseDeDatos() {
     const fecha = fechaLocalISO();
     const nombreArchivo = `Respaldo_Cobros_${fecha}.json`;
-    const dataStr = JSON.stringify(datos, null, 2);
-    const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(dataStr);
+    const blob = new Blob([JSON.stringify(datos, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
 
     const linkElement = document.createElement('a');
-    linkElement.setAttribute('href', dataUri);
-    linkElement.setAttribute('download', nombreArchivo);
-    linkElement.click();
+    linkElement.href = url;
+    linkElement.download = nombreArchivo;
+    document.body.appendChild(linkElement);
+    try {
+        linkElement.click();
+    } finally {
+        linkElement.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
 }
 
 function importarBaseDeDatos(input) {
@@ -257,6 +368,7 @@ function importarBaseDeDatos(input) {
 
             if (confirm('¿Estás seguro? Esto reemplazará TODOS los datos actuales con los del respaldo.')) {
                 datos = contenido;
+                migrarBaseDeDatos();
                 guardarYRefrescar();
                 alert('✅ Base de datos restaurada con éxito.');
                 location.reload();
